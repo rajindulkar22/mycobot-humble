@@ -30,3 +30,7 @@ On the laptop:
 | X / Y (or D-pad) | J6 |
 | A / B | Gripper open / close |
 | START (with LB) | Go to zero |
+
+## Credits
+
+`Server_280_jetson.py` and the `pymycobot` library are by [Elephant Robotics](https://github.com/elephantrobotics) ([pymycobot](https://github.com/elephantrobotics/pymycobot)). The myCobot 280 is their robot.
