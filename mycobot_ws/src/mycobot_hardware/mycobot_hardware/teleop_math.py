@@ -74,6 +74,75 @@ class HandSample:
         self.pinch = float(pinch)
 
 
+class OneEuroFilter:
+    """Smooth a noisy signal: heavy at rest, light when it moves fast.
+
+    Casiez et al., CHI 2012. ``min_cutoff`` (Hz) sets the smoothing when
+    the hand is still; ``beta`` lowers the lag when it moves quickly.
+    """
+
+    def __init__(self, min_cutoff=1.0, beta=0.0, d_cutoff=1.0):
+        """Start empty. The first sample passes through unchanged."""
+        self.min_cutoff = float(min_cutoff)
+        self.beta = float(beta)
+        self.d_cutoff = float(d_cutoff)
+        self.reset()
+
+    def reset(self):
+        """Forget the history."""
+        self._value = None
+        self._speed = 0.0
+        self._time = None
+
+    @staticmethod
+    def _alpha(cutoff, dt):
+        tau = 1.0 / (2.0 * math.pi * cutoff)
+        return 1.0 / (1.0 + tau / dt)
+
+    def __call__(self, value, now):
+        """Return the filtered value for a sample taken at ``now``."""
+        value = float(value)
+        now = float(now)
+        if self._value is None or self._time is None or now <= self._time:
+            self._value = value
+            self._time = now
+            return value
+        dt = now - self._time
+        self._time = now
+        speed = (value - self._value) / dt
+        a_d = self._alpha(self.d_cutoff, dt)
+        self._speed = a_d * speed + (1.0 - a_d) * self._speed
+        cutoff = self.min_cutoff + self.beta * abs(self._speed)
+        a = self._alpha(cutoff, dt)
+        self._value = a * value + (1.0 - a) * self._value
+        return self._value
+
+
+class HandSmoother:
+    """Filter a palm sample. Depth (hand span) is noisier, so it gets more."""
+
+    def __init__(self, min_cutoff=1.0, beta=8.0, depth_min_cutoff=0.5):
+        """Use one filter per axis. The pinch score is left raw."""
+        self._x = OneEuroFilter(min_cutoff, beta)
+        self._y = OneEuroFilter(min_cutoff, beta)
+        self._z = OneEuroFilter(depth_min_cutoff, beta)
+
+    def reset(self):
+        """Forget the history, e.g. when the hand leaves the frame."""
+        self._x.reset()
+        self._y.reset()
+        self._z.reset()
+
+    def __call__(self, sample, now):
+        """Return a smoothed copy of ``sample``."""
+        return HandSample(
+            self._x(sample.x, now),
+            self._y(sample.y, now),
+            self._z(sample.z, now),
+            sample.pinch,
+        )
+
+
 class WorkspaceBox:
     """Inclusive Cartesian limits for a teleop target, in millimetres."""
 
@@ -465,9 +534,18 @@ class HandMapper:
         close_pinch=1.05,
         open_pinch=1.20,
         lost_grace_s=0.15,
+        smoother=None,
+        deadband_mm=2.0,
     ):
-        """Set the full-image travel and the pinch hysteresis band."""
+        """Set the full-image travel and the pinch hysteresis band.
+
+        ``smoother`` filters each palm sample (None turns it off).
+        ``deadband_mm`` holds the target until the offset moves this far,
+        so the arm does not chase the last bit of tracking noise.
+        """
         self.travel_mm = float(travel_mm)
+        self.smoother = smoother
+        self.deadband_mm = float(deadband_mm)
         self.close_pinch = float(close_pinch)
         self.open_pinch = float(open_pinch)
         self.lost_grace_s = float(lost_grace_s)
@@ -489,7 +567,12 @@ class HandMapper:
             self.closed = False
             self.seen_pinch = False
             self._last_gripper = GRIPPER_HOLD
+            if self.smoother is not None:
+                self.smoother.reset()
             return Command(0.0, 0.0, 0.0, False, GRIPPER_HOLD)
+
+        if self.smoother is not None:
+            sample = self.smoother(sample, now)
 
         if self.reference is None:
             self.reference = sample
@@ -498,7 +581,12 @@ class HandMapper:
             self._last_gripper = GRIPPER_HOLD
             return self._tracked(GRIPPER_HOLD)
 
-        self.previous_offset = self._offset(sample)
+        offset = self._offset(sample)
+        moved = math.sqrt(sum(
+            (offset[i] - self.previous_offset[i]) ** 2 for i in range(3)
+        ))
+        if moved >= self.deadband_mm:
+            self.previous_offset = offset
         self.previous_time = float(now)
         self._last_gripper = self._pinch(sample.pinch)
         return self._tracked(self._last_gripper)

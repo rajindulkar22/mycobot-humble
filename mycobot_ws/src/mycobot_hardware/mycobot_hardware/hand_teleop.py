@@ -26,6 +26,7 @@ from mycobot_hardware.teleop_math import (
     ArmLimb,
     ArmMirror,
     HandMapper,
+    HandSmoother,
     JointHandMapper,
     Point3,
     SliderCommand,
@@ -246,6 +247,10 @@ class HandTeleop(Node):
         self.declare_parameter("close_pinch", 1.05)
         self.declare_parameter("open_pinch", 1.20)
         self.declare_parameter("control_mode", "cartesian")
+        self.declare_parameter("smooth_min_cutoff", 1.0)
+        self.declare_parameter("smooth_beta", 8.0)
+        self.declare_parameter("smooth_depth_min_cutoff", 0.5)
+        self.declare_parameter("deadband_mm", 2.0)
         self.declare_parameter("arm_side", "right")
         self._camera_index = int(self.get_parameter("camera_index").value)
         self._mode = str(self.get_parameter("control_mode").value)
@@ -271,6 +276,14 @@ class HandTeleop(Node):
                 travel_mm=float(self.get_parameter("travel_mm").value),
                 close_pinch=close_pinch,
                 open_pinch=open_pinch,
+                smoother=HandSmoother(
+                    float(self.get_parameter("smooth_min_cutoff").value),
+                    float(self.get_parameter("smooth_beta").value),
+                    float(
+                        self.get_parameter("smooth_depth_min_cutoff").value
+                    ),
+                ),
+                deadband_mm=float(self.get_parameter("deadband_mm").value),
             )
         if self._mode == "cartesian":
             self._publisher = self.create_publisher(
